@@ -749,11 +749,24 @@
       const ok = await ask({ title: `${notApproved.length + latePending.length} דוחות עדיין לא אושרו`, html: `הם לא ייכנסו לתשלום הזה:<br><br>${list}`, okText: 'להמשיך בכל זאת' });
       if (!ok) return;
     }
-    let to = S.settings.payrollEmail || '';
+    // אל: מייל השכר הקבוע ונמענים נוספים לבחירה. העתק: תמיד למנהל ששולח
+    const splitMails = (v) => String(v || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    let payroll = splitMails(S.settings.payrollEmail)[0] || '', to = [], cc = [];
     if (send) {
-      to = await ask({ title: 'שליחה לשכר', html: `הקובץ יכלול גיליון ריכוז ו-${approvedN} גיליונות נסיעות מלאים, באותה תבנית שהשכר מקבל היום.${lateIn.length ? `<br>מתוכם ${lateIn.length} דיווחים על חודשים קודמים, בגיליון נפרד לכל חודש.` : ''}`, input: { label: 'כתובת המייל של השכר', value: to, rows: 1 }, okText: 'הפקה ושליחה' });
-      if (to === false) return;
-      if (to !== S.settings.payrollEmail) { await Store.saveSettings({ payrollEmail: to }); S.settings.payrollEmail = to; }
+      const fileLine = `הקובץ יכלול גיליון ריכוז ו-${approvedN} גיליונות נסיעות מלאים, באותה תבנית שהשכר מקבל היום.${lateIn.length ? `<br>מתוכם ${lateIn.length} דיווחים על חודשים קודמים, בגיליון נפרד לכל חודש.` : ''}`;
+      if (!payroll) {
+        const v = await ask({ title: 'שליחה לשכר', html: fileLine, input: { label: 'כתובת המייל של השכר', value: '', rows: 1 }, okText: 'המשך' });
+        if (v === false) return;
+        payroll = splitMails(v)[0] || '';
+        if (!payroll) return ask({ title: 'חסרה כתובת', html: 'צריך מייל של השכר כדי לשלוח. אפשר גם לקבוע אותו בלשונית ההגדרות.', okText: 'הבנתי' });
+        await Store.saveSettings({ payrollEmail: payroll }); S.settings.payrollEmail = payroll;
+      }
+      const me = (S.user.email || '').toLowerCase();
+      const extra = await ask({ title: 'שליחה לשכר', html: `${fileLine}<br><br>אל: <b dir="ltr">${h(payroll)}</b>${me ? `<br>העתק אליך: <b dir="ltr">${h(me)}</b>` : ''}`, input: { label: 'נמענים נוספים (לא חובה; כמה כתובות מפרידים בפסיק)', value: S.settings.payrollExtra || '', rows: 1 }, okText: 'הפקה ושליחה' });
+      if (extra === false) return;
+      const extras = splitMails(extra).filter((x) => x !== payroll && x !== me);
+      if (extras.join(', ') !== (S.settings.payrollExtra || '')) { await Store.saveSettings({ payrollExtra: extras.join(', ') }); S.settings.payrollExtra = extras.join(', '); }
+      to = [payroll, ...extras]; cc = me ? [me] : [];
     }
     const f = await XlsxExport.managerFile({
       employees: S.employees, reports: rows.map((x) => x.r).filter((r) => r.empId), late: lateIn.map((x) => x.r),
@@ -770,10 +783,10 @@
     }
     if (!shared) {
       download(f.blob, f.name);
-      setTimeout(() => { location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`; }, 400);
-      await ask({ title: 'נשאר צעד אחד', html: `הקובץ <b>${h(f.name)}</b> ירד למחשב, ונפתחה טיוטת מייל אל ${h(to || 'השכר')}.<br>נשאר רק לצרף את הקובץ ולשלוח.`, okText: 'סגירה' });
+      setTimeout(() => { location.href = `mailto:${to.map(encodeURIComponent).join(',')}?${cc.length ? `cc=${cc.map(encodeURIComponent).join(',')}&` : ''}subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`; }, 400);
+      await ask({ title: 'נשאר צעד אחד', html: `הקובץ <b>${h(f.name)}</b> ירד למחשב, ונפתחה טיוטת מייל אל <span dir="ltr">${h(to.join(', '))}</span>${cc.length ? `, עם העתק אליך` : ''}.<br>נשאר רק לצרף את הקובץ ולשלוח.`, okText: 'סגירה' });
     }
-    await Store.saveMonthMeta(S.ym, { sentAt: new Date().toISOString(), sentTo: to });
+    await Store.saveMonthMeta(S.ym, { sentAt: new Date().toISOString(), sentTo: to.join(', ') });
     render();
   }
 
@@ -1078,6 +1091,7 @@
             <label class="f"><span>מחלקה</span><input name="department" value="${h(s.department)}"></label>
             <label class="f"><span>תקציב מחלקתי מאושר (₪)</span><input name="budget" type="number" min="0" value="${h(s.budget ?? '')}"></label>
             <label class="f"><span>מייל השכר</span><input name="payrollEmail" type="email" dir="ltr" value="${h(s.payrollEmail)}"></label>
+            <label class="f"><span>נמענים נוספים לדוח (לא חובה)</span><input name="payrollExtra" dir="ltr" placeholder="כמה כתובות, מופרדות בפסיק" value="${h(s.payrollExtra || '')}"></label>
           </div>
           <button class="btn primary">שמירה</button>
         </form>
@@ -1104,7 +1118,7 @@
     $('#setForm').onsubmit = async (ev) => {
       ev.preventDefault();
       const f = ev.target; const o = {};
-      ['ratePerKm', 'managerName', 'domain', 'division', 'agaf', 'department', 'payrollEmail'].forEach((k) => { o[k] = f[k].value.trim(); });
+      ['ratePerKm', 'managerName', 'domain', 'division', 'agaf', 'department', 'payrollEmail', 'payrollExtra'].forEach((k) => { o[k] = f[k].value.trim(); });
       o.ratePerKm = Number(o.ratePerKm) || 1.2; o.budget = f.budget.value ? Number(f.budget.value) : null;
       await Store.saveSettings(o); await reloadBase(); toast('ההגדרות נשמרו');
     };
