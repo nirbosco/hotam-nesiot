@@ -223,18 +223,20 @@
     const paidHere = (r) => r && r.status === 'approved' && (!r.payYm || r.payYm === key);
     const label = (k) => { const [y, m] = k.split('-').map(Number); return `${Store.MONTHS[m - 1]} ${y}`; };
     const sumWs = wb.addWorksheet(safeSheetName(settings.division || 'ריכוז', used));
-    const rows = employees.map((e) => {
+    // שורה לכל עובד על החודש הזה, ועוד שורה לכל דיווח מאוחר שלו (עם החודש המקורי בהערות)
+    const rows = [];
+    for (const e of employees) {
       const r = reports.find((x) => x.empId === e.id);
-      const mine = late.filter((x) => x.empId === e.id);
       const here = paidHere(r);
-      const km = (here ? kmOf(r) : 0) + mine.reduce((s, x) => s + kmOf(x), 0);
-      const other = (here ? Number(r.otherExpenses) || 0 : 0) + mine.reduce((s, x) => s + (Number(x.otherExpenses) || 0), 0);
-      const notes = [r && r.managerNotes, ...mine.map((x) => `כולל דיווח מאוחר על ${label(x.ym)}: ${kmOf(x).toLocaleString('he-IL')} ק"מ`)].filter(Boolean).join('; ');
       let status = statusLabel(r ? r.status : 'none');
       if (r && r.status === 'approved' && !here) status = `אושר, בתשלום ${label(r.payYm)}`;
-      if (mine.length && !here) status = 'דיווח מאוחר';
-      return { empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status, km: km || (here || mine.length ? 0 : null), other: other || null, notes };
-    });
+      rows.push({ empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status,
+        km: here ? kmOf(r) : null, other: here ? Number(r.otherExpenses) || null : null, notes: (r && r.managerNotes) || '' });
+      for (const x of late.filter((z) => z.empId === e.id).sort((a, z) => a.ym.localeCompare(z.ym))) {
+        rows.push({ empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status: statusLabel(x.status),
+          km: kmOf(x), other: Number(x.otherExpenses) || null, notes: [`דיווח מאוחר על ${label(x.ym)}`, x.managerNotes].filter(Boolean).join('; ') });
+      }
+    }
     summarySheet(sumWs, { rows, settings, monthName, year: ym.y });
     for (const e of employees) {
       const r = reports.find((x) => x.empId === e.id);
