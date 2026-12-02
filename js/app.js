@@ -203,7 +203,7 @@
     if (ymCmp(S.ym, PAY) < 0) {
       // צפייה בחודש שעבר
       const meta = await Store.getMonthMeta(S.ym);
-      if (r.status !== 'approved') notices = `<div class="notice info"><div><b>דיווח על ${monthLabel(S.ym)}, חודש שעבר</b>${meta.sentAt ? `הדוח של החודש הזה כבר נשלח לשכר. מה שתשלחו עכשיו ייכלל בתשלום עם הדוח של ${monthLabel(PAY)}.` : 'אפשר להוסיף נסיעות ולשלוח לאישור כרגיל.'}</div><span class="spacer"></span><button class="btn sm" data-goym="${Store.ymKey(PAY)}">חזרה ל${Store.MONTHS[PAY.m - 1]}</button></div>` + notices;
+      if (r.status !== 'approved') notices = `<div class="notice info"><div><b>דיווח על ${monthLabel(S.ym)}, חודש שעבר</b>אפשר להוסיף נסיעות ולשלוח לאישור כרגיל. מה שיאושר ייכלל בתשלום עם הדוח של ${monthLabel(PAY)}.</div><span class="spacer"></span><button class="btn sm" data-goym="${Store.ymKey(PAY)}">חזרה ל${Store.MONTHS[PAY.m - 1]}</button></div>` + notices;
     } else {
       // בחודש הנוכחי: תזכורת על חודשים קודמים שנשארו פתוחים
       const mine = (await Store.listAllReports()).filter((x) => x.empId === S.user.id);
@@ -584,10 +584,10 @@
   }
 
   /* ======================= מנהל ======================= */
-  // באיזה חודש משולם דוח: בחודש שלו, ואם החודש הזה כבר נשלח לשכר, בחודש הפתוח הבא
+  // באיזה חודש משולם דוח: דוח על חודש שלפני החודש הפתוח משולם עם החודש הפתוח; ואם חודש כבר נשלח לשכר, עם הבא אחריו
   async function payYmFor(ym) {
-    if (!(await Store.getMonthMeta(ym)).sentAt) return Store.ymKey(ym);
-    let p = ymCmp(defaultYm(), ymAdd(ym, 1)) > 0 ? defaultYm() : ymAdd(ym, 1);
+    const open = defaultYm();
+    let p = ymCmp(ym, open) < 0 ? open : { ...ym };
     for (let i = 0; i < 24 && (await Store.getMonthMeta(p)).sentAt; i++) p = ymAdd(p, 1);
     return Store.ymKey(p);
   }
@@ -833,25 +833,50 @@
 
   async function drawImport() {
     const c = IM.cur, p = c.p;
+    const groups = {};
+    p.trips.filter((t) => t.include && t.date).forEach((t) => { (groups[t.date.slice(0, 7)] = groups[t.date.slice(0, 7)] || []).push(t); });
+    const months = Object.keys(groups).sort();
+    const multi = months.length > 1;
+    if (c.split === undefined) c.split = multi;
+    const split = multi && c.split;
+    c.splitNow = split; c.groups = groups;
+    // נשארו מסומנות נסיעות מחודש אחד בלבד: הדוח הולך לחודש הזה, אלא אם נבחר חודש ידנית
+    if (months.length === 1 && !c.monthTouched) { c.ym = ymParse(months[0]); c.old = ymCmp(c.ym, defaultYm()) < 0; }
+    p.trips.forEach((t) => {
+      t.warn = t.warn.filter((w) => w !== 'התאריך לא בחודש הדיווח');
+      if (!split && t.date && t.date.slice(0, 7) !== Store.ymKey(c.ym)) t.warn.push('התאריך לא בחודש הדיווח');
+    });
     const included = p.trips.filter((t) => t.include);
     const sum = included.reduce((s, t) => s + (Number(t.km) || 0), 0);
     const warnN = p.trips.filter((t) => t.warn.length).length;
-    const existing = c.empId && c.empId !== 'new' ? await Store.getReport(c.empId, c.ym) : null;
     const PAY = defaultYm();
-    const outOfRange = IM.self && (ymCmp(c.ym, ymAdd(PAY, -LATE_MONTHS)) < 0 || ymCmp(c.ym, ymAdd(PAY, 1)) > 0);
-    const locked = IM.self && existing && existing.status === 'approved';
+    const known = c.empId && c.empId !== 'new';
+    const targets = split ? months.map(ymParse) : [c.ym];
+    const reps = await Promise.all(targets.map((ym) => (known ? Store.getReport(c.empId, ym) : null)));
+    const existing = split ? null : reps[0];
+    const inRange = (ym) => ymCmp(ym, ymAdd(PAY, -LATE_MONTHS)) >= 0 && ymCmp(ym, ymAdd(PAY, 1)) <= 0;
+    const badRange = IM.self ? targets.filter((ym) => !inRange(ym)) : [];
+    const lockedM = IM.self ? targets.filter((ym, i) => reps[i] && reps[i].status === 'approved') : [];
+    const outOfRange = badRange.length > 0, locked = lockedM.length > 0;
     const otherName = IM.self && p.name && !XlsxImport.matchEmployee([S.user], p.name, '') ? p.name : '';
-    const lateNote = IM.self && !outOfRange && ymCmp(c.ym, PAY) < 0 && (await Store.getMonthMeta(c.ym)).sentAt;
+    const payTo = await Promise.all(targets.map((ym) => payYmFor(ym)));
+    const lateIdx = targets.map((ym, i) => (payTo[i] !== Store.ymKey(ym) ? i : -1)).filter((i) => i >= 0);
+    const lateNote = IM.self && !outOfRange && lateIdx.length > 0;
     c.blocked = outOfRange || locked;
-    const hasExisting = existing && existing.trips.length;
+    const withTrips = targets.map((ym, i) => ({ ym, r: reps[i] })).filter((x) => x.r && x.r.trips.length);
+    const hasExisting = withTrips.length > 0;
+    const whose = IM.self ? 'בדוח שלך כבר יש' : `ל${h(fullName(S.employees.find((e) => e.id === c.empId) || {}))} כבר יש`;
+    const existTitle = !hasExisting ? '' : split
+      ? `${IM.self ? 'בדוחות שלך כבר יש' : `ל${h(fullName(S.employees.find((e) => e.id === c.empId) || {}))} כבר יש`} נסיעות ב${withTrips.map((x) => `${Store.MONTHS[x.ym.m - 1]} (${x.r.trips.length}, ${STATUS[x.r.status]})`).join(', ')}`
+      : `${whose} ${existing.trips.length} נסיעות ב${monthLabel(c.ym)} (${STATUS[existing.status]})`;
     const nameNew = p.name ? `עובד חדש: ${p.name}` : 'עובד חדש';
     const back = IM.self ? LATE_MONTHS : 12;
     const pastOpts = Array.from({ length: back }, (_, i) => ymAdd(PAY, -(i + 1)));
     if (c.old && !pastOpts.some((x) => ymCmp(x, c.ym) === 0)) pastOpts.push({ ...c.ym });
-    const mgrLate = !IM.self && c.old ? await Store.getMonthMeta(c.ym) : null;
-    const lateTo = mgrLate && mgrLate.sentAt ? ymParse(await payYmFor(c.ym)) : null;
-    const srcBits = [p.ym ? `בכותרת הטופס: ${monthLabel(p.ym)}` : 'בכותרת הטופס לא כתוב חודש', p.datesYm ? `לפי התאריכים: ${monthLabel(p.datesYm)}` : ''].filter(Boolean);
-    const srcDiff = p.ym && p.datesYm && ymCmp(p.ym, p.datesYm) !== 0;
+    const mgrLate = !IM.self && lateIdx.length > 0;
+    const srcBits = [p.ym ? `בכותרת הטופס: ${monthLabel(p.ym)}` : 'בכותרת הטופס לא כתוב חודש', p.datesYm && !fileMulti ? `לפי התאריכים: ${monthLabel(p.datesYm)}` : ''].filter(Boolean);
+    const fileMulti = new Set(p.trips.filter((t) => t.date).map((t) => t.date.slice(0, 7))).size > 1;
+    const srcDiff = !fileMulti && p.ym && p.datesYm && ymCmp(p.ym, p.datesYm) !== 0;
     const totalOk = p.fileTotal == null || Math.round(p.fileTotal) === Math.round(p.sum);
 
     $('#impBody').innerHTML = `
@@ -861,9 +886,9 @@
         ${!totalOk ? `<div class="notice bad"><div><b>הסכום בקובץ לא תואם לשורות</b>בשורת הסיכום כתוב ${fmtKm(p.fileTotal)} ק"מ, אבל השורות מסתכמות ב-${fmtKm(p.sum)}. כנראה הנוסחה בקובץ לא כוללת את כל השורות. נקלט הסכום של השורות.</div></div>` : ''}
         ${warnN ? `<div class="notice warn"><div><b>${warnN === 1 ? 'שורה אחת דורשת' : `${warnN} שורות דורשות`} בדיקה</b>השורות מסומנות בטבלה. אפשר לתקן תאריך וק"מ ישירות כאן.</div></div>` : ''}
         ${otherName ? `<div class="notice warn"><div><b>בטופס כתוב שם אחר: ${h(otherName)}</b>הנסיעות ייקלטו לדוח שלך. אם זה טופס של מישהו אחר, כדאי לבטל.</div></div>` : ''}
-        ${outOfRange ? `<div class="notice bad"><div><b>אי אפשר לדווח כאן על ${monthLabel(c.ym)}</b>אפשר לדווח עד ${LATE_MONTHS} חודשים אחורה. על חודש מוקדם יותר צריך לפנות למנהל.</div></div>` : ''}
-        ${locked ? `<div class="notice bad"><div><b>הדוח של ${monthLabel(c.ym)} כבר אושר</b>אי אפשר לשנות אותו. אם חסרות נסיעות, כדאי לפנות למנהל.</div></div>` : ''}
-        ${lateNote ? `<div class="notice info"><div><b>דיווח על חודש שעבר</b>הדוח של ${monthLabel(c.ym)} כבר נשלח לשכר, ולכן הנסיעות האלה ייכללו בתשלום עם הדוח של ${monthLabel(PAY)}.</div></div>` : ''}
+        ${outOfRange ? `<div class="notice bad"><div><b>אי אפשר לדווח כאן על ${badRange.map(monthLabel).join(', ')}</b>אפשר לדווח עד ${LATE_MONTHS} חודשים אחורה. על חודש מוקדם יותר צריך לפנות למנהל, או להוריד את הסימון מהשורות האלה.</div></div>` : ''}
+        ${locked ? `<div class="notice bad"><div><b>הדוח של ${lockedM.map(monthLabel).join(', ')} כבר אושר</b>אי אפשר לשנות אותו. אם חסרות נסיעות, כדאי לפנות למנהל, או להוריד את הסימון מהשורות האלה.</div></div>` : ''}
+        ${lateNote ? `<div class="notice info"><div><b>דיווח על ${lateIdx.length > 1 ? 'חודשים שעברו' : 'חודש שעבר'}</b>הנסיעות של ${lateIdx.map((i) => Store.MONTHS[targets[i].m - 1]).join(', ')} ייכללו בתשלום עם הדוח של ${monthLabel(ymParse(payTo[lateIdx[0]]))}.</div></div>` : ''}
         <div class="grid2">
           ${IM.self ? `<div class="f"><span>הדוח של</span><div class="static">${h(fullName(S.user))}</div></div>` : `<label class="f"><span>עובד${p.name ? ` <small class="muted">(בטופס: ${h(p.name)})</small>` : ''}</span>
             <select id="impEmp">
@@ -873,14 +898,17 @@
             </select></label>`}
         </div>
         <fieldset class="imp-month">
-          <legend>על איזה חודש הטופס?</legend>
+          <legend>${multi ? `בטופס יש נסיעות מ-${months.length} חודשים` : 'על איזה חודש הטופס?'}</legend>
+          ${multi ? `<label class="radio"><input type="radio" name="impSplit" value="1" ${split ? 'checked' : ''}> <span>לפצל לפי חודשים, דוח נפרד לכל חודש: <b>${months.map((k) => `${monthLabel(ymParse(k))} (${groups[k].length})`).join(' · ')}</b></span></label>
+          <label class="radio"><input type="radio" name="impSplit" value="0" ${split ? '' : 'checked'}> הכל לדוח של חודש אחד</label>` : ''}
+          ${split ? '' : `<div class="${multi ? 'sub' : ''}">
           <label class="radio"><input type="radio" name="impOld" value="0" ${c.old ? '' : 'checked'}> החודש הנוכחי, ${monthLabel(PAY)}</label>
           <label class="radio"><input type="radio" name="impOld" value="1" ${c.old ? 'checked' : ''}> טופס ישן, של חודש קודם:
-            <select id="impPast" ${c.old ? '' : 'disabled'}>${pastOpts.map((x) => `<option value="${Store.ymKey(x)}" ${c.old && ymCmp(x, c.ym) === 0 ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select></label>
-          <small class="${srcDiff ? 'w' : 'muted'}">${srcBits.join(' · ')}${srcDiff ? '. כנראה הטופס הועתק מחודש אחר בלי לעדכן את הכותרת' : ''}</small>
+            <select id="impPast" ${c.old ? '' : 'disabled'}>${pastOpts.map((x) => `<option value="${Store.ymKey(x)}" ${c.old && ymCmp(x, c.ym) === 0 ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select></label></div>`}
+          <small class="${srcDiff ? 'w' : 'muted'}">${srcBits.join(' · ')}${srcDiff && !multi ? '. כנראה הטופס הועתק מחודש אחר בלי לעדכן את הכותרת' : ''}</small>
         </fieldset>
-        ${mgrLate ? `<div class="notice info"><div><b>טופס על ${monthLabel(c.ym)}</b>${lateTo ? `הדוח של ${monthLabel(c.ym)} כבר נשלח לשכר, ולכן אחרי האישור הנסיעות ייכללו בתשלום של ${monthLabel(lateTo)}, בגיליון נפרד עם החודש המקורי.` : `החודש הזה עוד לא נשלח לשכר, ולכן הנסיעות ייכנסו לדוח של ${monthLabel(c.ym)}.`}</div></div>` : ''}
-        ${hasExisting && !locked ? `<div class="notice info"><div><b>${IM.self ? 'בדוח שלך כבר יש' : `ל${h(fullName(S.employees.find((e) => e.id === c.empId)))} כבר יש`} ${existing.trips.length} נסיעות ב${monthLabel(c.ym)} (${STATUS[existing.status]})</b>
+        ${mgrLate ? `<div class="notice info"><div><b>${lateIdx.length > 1 ? 'דיווחים על חודשים קודמים' : `דיווח על ${monthLabel(targets[lateIdx[0]])}`}</b>אחרי האישור ${lateIdx.length > 1 ? 'הם ייכללו' : 'הוא ייכלל'} בתשלום של ${monthLabel(ymParse(payTo[lateIdx[0]]))}, בגיליון נפרד ${lateIdx.length > 1 ? 'לכל חודש' : 'עם החודש המקורי'}. ${lateIdx.length > 1 ? 'הם יופיעו' : 'הוא יופיע'} בלוח המנהל תחת "דיווחים על חודשים קודמים".</div></div>` : ''}
+        ${hasExisting && !locked ? `<div class="notice info"><div><b>${existTitle}</b>
           <label class="radio"><input type="radio" name="impMode" value="replace" ${c.mode === 'replace' ? 'checked' : ''}> להחליף אותן בנסיעות מהקובץ</label>
           <label class="radio"><input type="radio" name="impMode" value="append" ${c.mode === 'append' ? 'checked' : ''}> להוסיף את הנסיעות מהקובץ לקיימות</label></div></div>` : ''}
         <div class="card imp-table"><table>
@@ -910,12 +938,13 @@
       t.warn = t.warn.filter((w) => w !== 'התאריך לא בחודש הדיווח');
       if (t.date && t.date.slice(0, 7) !== Store.ymKey(c.ym)) t.warn.push('התאריך לא בחודש הדיווח');
     });
+    $$('[name=impSplit]', dlg).forEach((r) => r.onchange = () => { c.split = r.value === '1'; c.mode = 'replace'; drawImport(); });
     $$('[name=impOld]', dlg).forEach((r) => r.onchange = () => {
-      c.old = r.value === '1';
+      c.old = r.value === '1'; c.monthTouched = true;
       c.ym = c.old ? ymParse($('#impPast').value) : defaultYm();
       c.mode = 'replace'; remonth(); drawImport();
     });
-    $('#impPast').onchange = (e) => { c.ym = ymParse(e.target.value); c.mode = 'replace'; remonth(); drawImport(); };
+    if ($('#impPast')) $('#impPast').onchange = (e) => { c.monthTouched = true; c.ym = ymParse(e.target.value); c.mode = 'replace'; remonth(); drawImport(); };
     $$('[name=impMode]', dlg).forEach((r) => r.onchange = () => { c.mode = r.value; });
     $('#impApprove').onchange = (e) => { c.approveNow = e.target.checked; };
     $$('.imp-table tr[data-i]', dlg).forEach((tr) => {
@@ -1007,7 +1036,15 @@
       empId = e.id; await reloadBase();
     }
     const emp = S.employees.find((e) => e.id === empId);
-    const r = await Store.getReport(empId, c.ym);
+    const parts = c.splitNow ? Object.entries(c.groups).map(([k, list]) => [ymParse(k), list]) : [[c.ym, trips]];
+    for (const [ym, list] of parts) { await saveImportMonth(emp, ym, list); IM.done.push(fullName(emp)); }
+    S.ym = c.splitNow ? defaultYm() : { ...c.ym };
+    nextImport();
+  }
+
+  async function saveImportMonth(emp, ym, trips) {
+    const c = IM.cur, p = c.p;
+    const r = await Store.getReport(emp.id, ym);
     const place = (label) => ({ label });
     const newTrips = trips.map((t) => ({
       id: Store.uid(), date: t.date, desc: t.desc,
@@ -1019,12 +1056,9 @@
     const now = new Date().toISOString();
     r.submittedAt = now; r.importedFrom = p.fileName; delete r.returnNote;
     if (IM.self) { r.status = c.approveNow ? 'submitted' : 'draft'; if (!c.approveNow) delete r.submittedAt; }
-    else if (c.approveNow) { r.status = 'approved'; r.approvedAt = now; r.approvedBy = S.settings.managerName || fullName(S.user); r.payYm = await payYmFor(c.ym); }
+    else if (c.approveNow) { r.status = 'approved'; r.approvedAt = now; r.approvedBy = S.settings.managerName || fullName(S.user); r.payYm = await payYmFor(ym); }
     else { r.status = 'submitted'; delete r.approvedAt; delete r.payYm; }
     await Store.saveReport(r);
-    IM.done.push(fullName(emp));
-    S.ym = { ...c.ym };
-    nextImport();
   }
 
   /* ======================= הגדרות ======================= */
