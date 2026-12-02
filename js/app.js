@@ -874,8 +874,8 @@
     const pastOpts = Array.from({ length: back }, (_, i) => ymAdd(PAY, -(i + 1)));
     if (c.old && !pastOpts.some((x) => ymCmp(x, c.ym) === 0)) pastOpts.push({ ...c.ym });
     const mgrLate = !IM.self && lateIdx.length > 0;
-    const srcBits = [p.ym ? `בכותרת הטופס: ${monthLabel(p.ym)}` : 'בכותרת הטופס לא כתוב חודש', p.datesYm && !fileMulti ? `לפי התאריכים: ${monthLabel(p.datesYm)}` : ''].filter(Boolean);
     const fileMulti = new Set(p.trips.filter((t) => t.date).map((t) => t.date.slice(0, 7))).size > 1;
+    const srcBits = [p.ym ? `בכותרת הטופס: ${monthLabel(p.ym)}` : 'בכותרת הטופס לא כתוב חודש', p.datesYm && !fileMulti ? `לפי התאריכים: ${monthLabel(p.datesYm)}` : ''].filter(Boolean);
     const srcDiff = !fileMulti && p.ym && p.datesYm && ymCmp(p.ym, p.datesYm) !== 0;
     const totalOk = p.fileTotal == null || Math.round(p.fileTotal) === Math.round(p.sum);
 
