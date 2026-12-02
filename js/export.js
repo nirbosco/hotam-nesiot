@@ -223,15 +223,14 @@
     const paidHere = (r) => r && r.status === 'approved' && (!r.payYm || r.payYm === key);
     const label = (k) => { const [y, m] = k.split('-').map(Number); return `${Store.MONTHS[m - 1]} ${y}`; };
     const sumWs = wb.addWorksheet(safeSheetName(settings.division || 'ריכוז', used));
-    // שורה לכל עובד על החודש הזה, ועוד שורה לכל דיווח מאוחר שלו (עם החודש המקורי בהערות)
+    // שורה לכל הגשה שמשולמת החודש: הדוח של החודש, ושורה נפרדת לכל דיווח מאוחר (עם החודש המקורי בהערות)
     const rows = [];
     for (const e of employees) {
       const r = reports.find((x) => x.empId === e.id);
       const here = paidHere(r);
-      let status = statusLabel(r ? r.status : 'none');
-      if (r && r.status === 'approved' && !here) status = `אושר, בתשלום ${label(r.payYm)}`;
-      rows.push({ empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status,
-        km: here ? kmOf(r) : null, other: here ? Number(r.otherExpenses) || null : null, notes: (r && r.managerNotes) || '' });
+      // רק מי שיש לו תשלום החודש נכנס לטבלה: דוח מאושר של החודש, או דיווח מאוחר
+      if (here) rows.push({ empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status: statusLabel(r.status),
+        km: kmOf(r), other: Number(r.otherExpenses) || null, notes: r.managerNotes || '' });
       for (const x of late.filter((z) => z.empId === e.id).sort((a, z) => a.ym.localeCompare(z.ym))) {
         rows.push({ empNo: e.empNo, firstName: e.firstName, lastName: e.lastName, status: statusLabel(x.status),
           km: kmOf(x), other: Number(x.otherExpenses) || null, notes: [`דיווח מאוחר על ${label(x.ym)}`, x.managerNotes].filter(Boolean).join('; ') });
