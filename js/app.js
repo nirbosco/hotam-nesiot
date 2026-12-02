@@ -819,7 +819,13 @@
       return nextImport();
     }
     const emp = IM.self ? S.user : XlsxImport.matchEmployee(S.employees, p.name, p.fileName);
-    IM.cur = { p, idx, empId: emp ? emp.id : (p.name ? 'new' : ''), ym: p.ym || { ...S.ym }, mode: 'replace', approveNow: false, checks: {} };
+    const byDates = {};
+    p.trips.forEach((t) => { if (t.date) byDates[t.date.slice(0, 7)] = (byDates[t.date.slice(0, 7)] || 0) + 1; });
+    const top = Object.keys(byDates).sort((a, z) => byDates[z] - byDates[a])[0];
+    p.datesYm = top ? ymParse(top) : null;
+    const ym = p.datesYm || p.ym || defaultYm();
+    IM.cur = { p, idx, empId: emp ? emp.id : (p.name ? 'new' : ''), ym: { ...ym }, old: ymCmp(ym, defaultYm()) < 0, mode: 'replace', approveNow: false, checks: {} };
+    p.trips.forEach((t) => { t.warn = t.warn.filter((w) => w !== 'התאריך לא בחודש הדיווח'); if (t.date && t.date.slice(0, 7) !== Store.ymKey(ym)) t.warn.push('התאריך לא בחודש הדיווח'); });
     drawImport();
     if (!$('#impDlg').open) $('#impDlg').showModal();
     checkImportRoutes();
@@ -839,7 +845,13 @@
     c.blocked = outOfRange || locked;
     const hasExisting = existing && existing.trips.length;
     const nameNew = p.name ? `עובד חדש: ${p.name}` : 'עובד חדש';
-    const yearOpts = [c.ym.y - 1, c.ym.y, c.ym.y + 1];
+    const back = IM.self ? LATE_MONTHS : 12;
+    const pastOpts = Array.from({ length: back }, (_, i) => ymAdd(PAY, -(i + 1)));
+    if (c.old && !pastOpts.some((x) => ymCmp(x, c.ym) === 0)) pastOpts.push({ ...c.ym });
+    const mgrLate = !IM.self && c.old ? await Store.getMonthMeta(c.ym) : null;
+    const lateTo = mgrLate && mgrLate.sentAt ? ymParse(await payYmFor(c.ym)) : null;
+    const srcBits = [p.ym ? `בכותרת הטופס: ${monthLabel(p.ym)}` : 'בכותרת הטופס לא כתוב חודש', p.datesYm ? `לפי התאריכים: ${monthLabel(p.datesYm)}` : ''].filter(Boolean);
+    const srcDiff = p.ym && p.datesYm && ymCmp(p.ym, p.datesYm) !== 0;
     const totalOk = p.fileTotal == null || Math.round(p.fileTotal) === Math.round(p.sum);
 
     $('#impBody').innerHTML = `
@@ -859,10 +871,15 @@
               ${S.employees.map((e) => `<option value="${e.id}" ${e.id === c.empId ? 'selected' : ''}>${h(fullName(e))}</option>`).join('')}
               <option value="new" ${c.empId === 'new' ? 'selected' : ''}>${h(nameNew)}</option>
             </select></label>`}
-          <div class="f"><span>חודש הדיווח${p.ym ? '' : ' <small class="muted">(לא נמצא בטופס)</small>'}</span>
-            <div class="row" style="gap:8px"><select id="impM" style="flex:1">${Store.MONTHS.map((m, i) => `<option value="${i + 1}" ${i + 1 === c.ym.m ? 'selected' : ''}>${m}</option>`).join('')}</select>
-            <select id="impY" style="width:110px">${yearOpts.map((y) => `<option ${y === c.ym.y ? 'selected' : ''}>${y}</option>`).join('')}</select></div></div>
         </div>
+        <fieldset class="imp-month">
+          <legend>על איזה חודש הטופס?</legend>
+          <label class="radio"><input type="radio" name="impOld" value="0" ${c.old ? '' : 'checked'}> החודש הנוכחי, ${monthLabel(PAY)}</label>
+          <label class="radio"><input type="radio" name="impOld" value="1" ${c.old ? 'checked' : ''}> טופס ישן, של חודש קודם:
+            <select id="impPast" ${c.old ? '' : 'disabled'}>${pastOpts.map((x) => `<option value="${Store.ymKey(x)}" ${c.old && ymCmp(x, c.ym) === 0 ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select></label>
+          <small class="${srcDiff ? 'w' : 'muted'}">${srcBits.join(' · ')}${srcDiff ? '. כנראה הטופס הועתק מחודש אחר בלי לעדכן את הכותרת' : ''}</small>
+        </fieldset>
+        ${mgrLate ? `<div class="notice info"><div><b>טופס על ${monthLabel(c.ym)}</b>${lateTo ? `הדוח של ${monthLabel(c.ym)} כבר נשלח לשכר, ולכן אחרי האישור הנסיעות ייכללו בתשלום של ${monthLabel(lateTo)}, בגיליון נפרד עם החודש המקורי.` : `החודש הזה עוד לא נשלח לשכר, ולכן הנסיעות ייכנסו לדוח של ${monthLabel(c.ym)}.`}</div></div>` : ''}
         ${hasExisting && !locked ? `<div class="notice info"><div><b>${IM.self ? 'בדוח שלך כבר יש' : `ל${h(fullName(S.employees.find((e) => e.id === c.empId)))} כבר יש`} ${existing.trips.length} נסיעות ב${monthLabel(c.ym)} (${STATUS[existing.status]})</b>
           <label class="radio"><input type="radio" name="impMode" value="replace" ${c.mode === 'replace' ? 'checked' : ''}> להחליף אותן בנסיעות מהקובץ</label>
           <label class="radio"><input type="radio" name="impMode" value="append" ${c.mode === 'append' ? 'checked' : ''}> להוסיף את הנסיעות מהקובץ לקיימות</label></div></div>` : ''}
@@ -893,8 +910,12 @@
       t.warn = t.warn.filter((w) => w !== 'התאריך לא בחודש הדיווח');
       if (t.date && t.date.slice(0, 7) !== Store.ymKey(c.ym)) t.warn.push('התאריך לא בחודש הדיווח');
     });
-    $('#impM').onchange = (e) => { c.ym = { ...c.ym, m: +e.target.value }; remonth(); drawImport(); };
-    $('#impY').onchange = (e) => { c.ym = { ...c.ym, y: +e.target.value }; remonth(); drawImport(); };
+    $$('[name=impOld]', dlg).forEach((r) => r.onchange = () => {
+      c.old = r.value === '1';
+      c.ym = c.old ? ymParse($('#impPast').value) : defaultYm();
+      c.mode = 'replace'; remonth(); drawImport();
+    });
+    $('#impPast').onchange = (e) => { c.ym = ymParse(e.target.value); c.mode = 'replace'; remonth(); drawImport(); };
     $$('[name=impMode]', dlg).forEach((r) => r.onchange = () => { c.mode = r.value; });
     $('#impApprove').onchange = (e) => { c.approveNow = e.target.checked; };
     $$('.imp-table tr[data-i]', dlg).forEach((tr) => {
