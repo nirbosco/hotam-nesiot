@@ -60,9 +60,37 @@
     return structuredClone(u);
   }
 
+  /* קוד חד-פעמי במייל: פונקציית השרת login-code שולחת ובודקת, וכאן רק מחליפים את התשובה בכניסה */
+  const CODE_URL = `${URL}/functions/v1/login-code`;
+  const codeCall = async (payload) => {
+    let out;
+    try {
+      const r = await fetch(CODE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      out = await r.json();
+    } catch (x) { throw new Error('אין חיבור לשרת. כדאי לבדוק את האינטרנט ולנסות שוב.'); }
+    if (out.ok) return out;
+    throw Object.assign(new Error({
+      'bad-email': 'המייל לא נראה תקין. כדאי לבדוק אותו.',
+      wait: 'כבר נשלח קוד. אפשר לבקש קוד חדש אחרי דקה.',
+      limit: 'נשלחו כבר כמה קודים בשעה האחרונה. כדאי לחכות קצת ולנסות שוב.',
+      'not-ready': 'המייל לא נשלח. אפשר להיכנס בינתיים עם סיסמה.',
+      'send-failed': 'המייל לא נשלח. אפשר לנסות שוב, או להיכנס עם סיסמה.',
+      wrong: 'הקוד לא נכון. כדאי לבדוק שהקלדת את הקוד מהמייל האחרון.',
+      expired: 'הקוד כבר לא בתוקף. אפשר לבקש קוד חדש.',
+      locked: 'היו יותר מדי ניסיונות עם הקוד הזה. צריך לבקש קוד חדש.',
+    }[out.reason] || 'משהו לא הצליח. כדאי לנסות שוב.'), { reason: out.reason });
+  };
+  // האם השרת כבר יכול לשלוח קודים. אם לא, או אם אין תשובה מהר, נשארים עם הסיסמה
+  const codeReady = Promise.race([
+    fetch(CODE_URL).then((r) => r.json()).then((x) => !!x.ready).catch(() => false),
+    new Promise((ok) => setTimeout(() => ok(false), 4000)),
+  ]);
+  const cleanCode = (c) => String(c).toUpperCase().replace(/[^A-Z0-9]/g, '');
+
   const Store = {
     LIVE: true, MONTHS, ymKey, uid,
     async init() { await loadMe(); },
+    codeReady() { return codeReady; },
 
     /* ---------- כניסה ---------- */
     async signIn(email, password) {
@@ -70,16 +98,23 @@
       if (error) throw new Error(authMsg(error));
       return afterAuth();
     },
+    async sendCode(email) { await codeCall({ action: 'request', email: String(email).trim() }); },
+    async signInWithCode(email, code) {
+      const { token_hash } = await codeCall({ action: 'verify', email: String(email).trim(), code: String(code) });
+      const { error } = await sb.auth.verifyOtp({ token_hash, type: 'email' });
+      if (error) throw new Error(authMsg(error));
+      return afterAuth();
+    },
     async signUp(email, code, password) {
       if (String(password).length < 8) throw new Error('הסיסמה צריכה להיות באורך 8 תווים לפחות.');
-      const { data, error } = await sb.auth.signUp({ email: String(email).trim().toLowerCase(), password, options: { data: { code: String(code).trim().toUpperCase() } } });
+      const { data, error } = await sb.auth.signUp({ email: String(email).trim().toLowerCase(), password, options: { data: { code: cleanCode(code) } } });
       if (error) throw new Error(authMsg(error));
       if (!data.session) return Store.signIn(email, password);
       return afterAuth();
     },
     async resetPassword(email, code, password) {
       if (String(password).length < 8) throw new Error('הסיסמה צריכה להיות באורך 8 תווים לפחות.');
-      const { data, error } = await sb.rpc('reset_password', { p_email: String(email).trim(), p_code: String(code).trim(), p_password: password });
+      const { data, error } = await sb.rpc('reset_password', { p_email: String(email).trim(), p_code: cleanCode(code), p_password: password });
       if (error) throw new Error(authMsg(error));
       if (!data) throw new Error('המייל או קוד ההצטרפות לא נכונים. אם עוד לא הצטרפת, צריך לבחור "הצטרפות".');
       return Store.signIn(email, password);
