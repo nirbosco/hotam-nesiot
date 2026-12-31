@@ -83,100 +83,83 @@
   }
 
   /* ---------- כניסה ---------- */
-  async function showLogin(msg = '', mode = '') {
+  async function showLogin(msg = '', step = 'email', email = '') {
     $('#shell').hidden = true;
     S.settings = await Store.getSettings();
     const box = $('#login'); box.hidden = false;
     if (!Store.LIVE) return showDemoLogin(msg);
-    const canCode = await Store.codeReady();
-    if (!mode) mode = canCode ? 'code' : 'login';
-    if (mode === 'code') return showCodeLogin(msg);
-    const M = {
-      login: { h: 'כניסה', p: 'דיווח הנסיעות החודשי לעובדי חותם.', btn: 'כניסה', pw: 'סיסמה', code: false },
-      join: { h: 'הצטרפות', p: 'בפעם הראשונה בוחרים סיסמה. את קוד ההצטרפות מקבלים מהמנהל.', btn: 'הצטרפות', pw: 'סיסמה (8 תווים לפחות)', code: true },
-      reset: { h: 'סיסמה חדשה', p: 'עם קוד ההצטרפות שקיבלת מהמנהל אפשר לקבוע סיסמה חדשה.', btn: 'שמירה וכניסה', pw: 'סיסמה חדשה (8 תווים לפחות)', code: true },
-    }[mode];
-    const prev = box.querySelector('[name=email]') ? box.querySelector('[name=email]').value : '';
-    box.innerHTML = `<form class="box" id="loginForm" novalidate>
-      <div class="brand"><img src="assets/hotam-color.png" alt="חותם"><span>נסיעות</span></div>
-      <h1>${M.h}</h1>
-      <p>${M.p}</p>
-      <label class="f"><span>המייל שלך בחותם</span><input name="email" type="email" dir="ltr" autocomplete="username" placeholder="name@tfi.org.il" value="${h(prev)}" required></label>
-      ${M.code ? `<label class="f"><span>קוד הצטרפות</span><input name="code" dir="ltr" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="4F7A92C1" required></label>` : ''}
-      <label class="f"><span>${M.pw}</span><input name="password" type="password" dir="ltr" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="${mode === 'login' ? 1 : 8}" required></label>
-      <div class="err" id="loginErr" role="alert">${h(msg)}</div>
-      <button class="btn primary" style="width:100%">${M.btn}</button>
-      ${canCode ? `<div class="alt"><button type="button" data-mode="code">כניסה עם קוד במייל, בלי סיסמה</button></div>` : ''}
-      <div class="alt">${mode === 'login'
-        ? `<span>בפעם הראשונה כאן? <button type="button" data-mode="join">הצטרפות עם קוד מהמנהל</button></span><button type="button" data-mode="reset">שכחתי סיסמה</button>`
-        : `<button type="button" data-mode="login">חזרה לכניסה</button>`}</div>
-    </form>`;
-    $$('#loginForm [data-mode]').forEach((b) => b.onclick = () => showLogin('', b.dataset.mode));
-    $('#loginForm').onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target, err = $('#loginErr');
-      const email = f.email.value.trim(), pw = f.password.value, code = f.code ? f.code.value.trim() : '';
-      if (!email) { err.textContent = 'צריך להקליד מייל.'; return; }
-      if (M.code && !code) { err.textContent = 'צריך להקליד את קוד ההצטרפות.'; return; }
-      if (!pw) { err.textContent = 'צריך להקליד סיסמה.'; return; }
-      const btn = f.querySelector('.btn.primary'); btn.disabled = true; err.textContent = '';
-      try {
-        const u = mode === 'join' ? await Store.signUp(email, code, pw) : mode === 'reset' ? await Store.resetPassword(email, code, pw) : await Store.signIn(email, pw);
-        enter(u);
-      } catch (x) { err.textContent = x.message; btn.disabled = false; }
-    };
-    setTimeout(() => $('#loginForm [name=email]').focus(), 30);
-  }
+    const brand = `<div class="brand"><img src="assets/hotam-color.png" alt="חותם"><span>נסיעות</span></div>`;
 
-  // כניסה עם קוד חד-פעמי: מייל, ואז הקוד שהגיע אליו. מתאים גם לפעם הראשונה
-  function showCodeLogin(msg = '', sentTo = '') {
-    const box = $('#login');
-    const prev = sentTo || (box.querySelector('[name=email]') ? box.querySelector('[name=email]').value : '');
-    box.innerHTML = `<form class="box" id="loginForm" novalidate>
-      <div class="brand"><img src="assets/hotam-color.png" alt="חותם"><span>נסיעות</span></div>
-      <h1>${sentTo ? 'הקוד בדרך אליך' : 'כניסה'}</h1>
-      <p>${sentTo ? `אם <bdi dir="ltr">${h(sentTo)}</bdi> ברשימת העובדים, נשלח אליו עכשיו קוד בן 6 ספרות. הוא תקף ל-15 דקות.` : 'מקלידים את המייל בחותם, ומקבלים אליו קוד כניסה. גם בפעם הראשונה.'}</p>
-      ${sentTo
-        ? `<label class="f"><span>הקוד מהמייל</span><input name="code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" required></label>`
-        : `<label class="f"><span>המייל שלך בחותם</span><input name="email" type="email" dir="ltr" autocomplete="username" placeholder="name@tfi.org.il" value="${h(prev)}" required></label>`}
-      <div class="err" id="loginErr" role="alert">${h(msg)}</div>
-      <button class="btn primary" style="width:100%">${sentTo ? 'כניסה' : 'שליחת קוד'}</button>
-      <div class="alt">${sentTo
-        ? `<button type="button" id="codeAgain">שליחת קוד חדש</button><button type="button" id="codeOther">מייל אחר</button>`
-        : `<button type="button" id="usePassword">כניסה עם סיסמה</button>`}</div>
-      ${sentTo ? '<p style="margin:16px 0 0;font-size:14px">לא הגיע? כדאי לבדוק בדואר הזבל ושהמייל נכתב נכון.</p>' : ''}
-    </form>`;
-    const err = $('#loginErr'), btn = $('#loginForm .btn.primary');
-    if (sentTo) {
-      $('#codeOther').onclick = () => { showCodeLogin(); $('#loginForm [name=email]').value = sentTo; };
-      $('#codeAgain').onclick = async (e) => {
-        e.target.disabled = true; err.textContent = '';
-        try { await Store.sendCode(sentTo); toast('נשלח קוד חדש'); $('#loginForm [name=code]').value = ''; }
-        catch (x) { err.textContent = x.message; }
-        e.target.disabled = false;
+    if (step === 'email') {
+      box.innerHTML = `<form class="box" id="loginForm" novalidate>
+        ${brand}
+        <h1>כניסה</h1>
+        <p>דיווח הנסיעות החודשי לעובדי חותם. נשלח קוד למייל שלך בחותם.</p>
+        <label class="f"><span>המייל שלך בחותם</span><input name="email" type="email" dir="ltr" autocomplete="email" placeholder="name@tfi.org.il" value="${h(email)}" required></label>
+        <div class="err" id="loginErr" role="alert">${h(msg)}</div>
+        <button class="btn primary" style="width:100%">שליחת קוד</button>
+      </form>`;
+      $('#loginForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target, err = $('#loginErr');
+        const v = f.email.value.trim().toLowerCase();
+        if (!v) { err.textContent = 'צריך להקליד מייל.'; return; }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { err.textContent = 'המייל לא נראה תקין. כדאי לבדוק אותו.'; return; }
+        const btn = f.querySelector('.btn.primary'); btn.disabled = true; err.textContent = '';
+        try { await Store.sendCode(v); showLogin('', 'code', v); }
+        catch (x) { err.textContent = x.message; btn.disabled = false; }
       };
-    } else $('#usePassword').onclick = () => showLogin('', 'login');
-    $('#loginForm').onsubmit = async (e) => {
-      e.preventDefault();
-      err.textContent = '';
-      if (!sentTo) {
-        const email = e.target.email.value.trim();
-        if (!email) { err.textContent = 'צריך להקליד מייל.'; return; }
-        btn.disabled = true;
-        try { await Store.sendCode(email); showCodeLogin('', email); }
-        catch (x) {
-          if (x.reason === 'wait') return showCodeLogin('כבר נשלח אליך קוד. אפשר להקליד אותו כאן.', email);
-          err.textContent = x.message; btn.disabled = false;
-        }
-        return;
-      }
-      const code = e.target.code.value.replace(/\D/g, '');
-      if (code.length !== 6) { err.textContent = 'הקוד הוא בן 6 ספרות.'; return; }
-      btn.disabled = true;
-      try { enter(await Store.signInWithCode(sentTo, code)); }
-      catch (x) { err.textContent = x.message; btn.disabled = false; }
+      setTimeout(() => $('#loginForm [name=email]').focus(), 30);
+      return;
+    }
+
+    box.innerHTML = `<form class="box" id="loginForm" novalidate>
+      ${brand}
+      <h1>בדיקת המייל</h1>
+      <p>שלחנו קוד בן 6 ספרות אל <bdi dir="ltr">${h(email)}</bdi>. הקוד מגיע תוך דקה, ולפעמים לתיקיית הספאם.</p>
+      <label class="f"><span>הקוד מהמייל</span><input name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" placeholder="123456" pattern="[0-9]*" spellcheck="false" required></label>
+      <div class="err" id="loginErr" role="alert">${h(msg)}</div>
+      <button class="btn primary" style="width:100%">כניסה</button>
+      <div class="login-status" id="loginStatus" role="status"></div>
+      <div class="alt"><button type="button" id="resendCode">שליחת קוד חדש</button><button type="button" id="otherEmail">מייל אחר</button></div>
+    </form>`;
+    const form = $('#loginForm'), input = form.code, err = $('#loginErr'), status = $('#loginStatus');
+    const btn = form.querySelector('.btn.primary');
+    let busy = false;
+    const verify = async () => {
+      if (busy) return;
+      const code = input.value.replace(/\D/g, '');
+      if (code.length !== 6) { err.textContent = 'הקוד לא נכון. כדאי לבדוק ולנסות שוב.'; return; }
+      busy = true; btn.disabled = true; err.textContent = ''; status.textContent = '';
+      try { const u = await Store.verifyCode(email, code); enter(u); }
+      catch (x) { err.textContent = x.message; btn.disabled = false; busy = false; input.select(); }
     };
-    setTimeout(() => { const i = $('#loginForm input'); if (i) i.focus(); }, 30);
+    input.oninput = () => {
+      const digits = input.value.replace(/\D/g, '').slice(0, 6);
+      if (input.value !== digits) input.value = digits;
+      if (digits.length === 6) verify();
+    };
+    // הדבקה כמו "123 456" או מתוך משפט: לוקחים רק את הספרות, לפני ש-maxlength חותך
+    input.onpaste = (e) => {
+      const t = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+      e.preventDefault();
+      input.value = t.replace(/\D/g, '').slice(0, 6);
+      input.oninput();
+    };
+    form.onsubmit = (e) => { e.preventDefault(); verify(); };
+    $('#resendCode').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; err.textContent = ''; status.textContent = '';
+      try {
+        const r = await Store.sendCode(email);
+        status.textContent = r && r.wait ? 'הקוד ששלחנו לפני רגע עדיין בתוקף. אפשר לבקש קוד חדש בעוד פחות מדקה.' : 'נשלח קוד חדש.';
+        if (!(r && r.wait)) input.value = '';
+        input.focus();
+      }
+      catch (x) { err.textContent = x.message; }
+      b.disabled = false;
+    };
+    $('#otherEmail').onclick = () => showLogin('', 'email', email);
+    setTimeout(() => input.focus(), 30);
   }
 
   async function showDemoLogin(msg) {
@@ -1131,7 +1114,6 @@
 
   /* ======================= הגדרות ======================= */
   async function renderSettings() {
-    const codeOn = Store.LIVE && await Store.codeReady();
     const s = S.settings;
     $('#view').innerHTML = `
       ${monthBar()}
@@ -1163,8 +1145,8 @@
         </div>
         ${Store.LIVE ? `<div class="card join-card">
           <h2>הצטרפות העובדים</h2>
-          <p class="hint" style="margin-top:-6px">${codeOn ? 'כל עובד נכנס עם המייל שלו בחותם וקוד חד-פעמי שנשלח אליו. הקוד האישי שכאן נחוץ רק למי שמעדיף סיסמה.' : 'כל עובד נכנס בפעם הראשונה עם המייל והקוד שלו, ובוחר סיסמה. הקוד משמש גם אם שכחו סיסמה, ולכן שולחים אותו רק לעובד עצמו.'}</p>
-          ${S.employees.map((e) => `<div class="emp-row"><div class="n"><b>${h(fullName(e))}</b><br><small>${e.joined ? '<span class="ok-t">הצטרף</span>' : 'עוד לא הצטרף'} · קוד <code dir="ltr">${h(e.inviteCode || '')}</code></small></div>${e.id === S.user.id ? '' : `<button class="btn sm" data-invite="${e.id}">העתקת הודעה</button>`}</div>`).join('')}
+          <p class="hint" style="margin-top:-6px">העובדים נכנסים עם המייל שלהם בחותם, ומקבלים למייל קוד כניסה. אין סיסמה. מספיק לשלוח להם את הקישור.</p>
+          ${S.employees.map((e) => `<div class="emp-row"><div class="n"><b>${h(fullName(e))}</b><br><small>${e.joined ? '<span class="ok-t">הצטרף</span>' : 'עוד לא הצטרף'} · <span dir="ltr">${h(e.email || '')}</span></small></div>${e.id === S.user.id ? '' : `<button class="btn sm" data-invite="${e.id}">העתקת הודעה</button>`}</div>`).join('')}
         </div>` : `<div class="card">
           <h2>מצב הדגמה</h2>
           <p class="hint">כרגע הנתונים נשמרים רק בדפדפן הזה. בגרסה החיה הם יישמרו בשרת, וכל עובד ייכנס עם המייל שלו.</p>
@@ -1185,9 +1167,7 @@
     $$('[data-invite]').forEach((b) => b.onclick = async () => {
       const e = S.employees.find((x) => x.id === b.dataset.invite);
       const url = location.origin + location.pathname;
-      const text = codeOn
-        ? `היי ${e.firstName},\nמעכשיו מדווחים על נסיעות באפליקציה: ${url}\nמקלידים את המייל שלך בחותם (${e.email}), מקבלים אליו קוד בן 6 ספרות, ומקלידים אותו במסך הכניסה. אין צורך בסיסמה.\n${S.user.firstName}`
-        : `היי ${e.firstName},\nמעכשיו מדווחים על נסיעות באפליקציה: ${url}\nבכניסה הראשונה בוחרים "הצטרפות עם קוד מהמנהל", מקלידים את המייל שלך בחותם (${e.email}) ואת הקוד האישי, ובוחרים סיסמה.\nהקוד האישי שלך:\n${e.inviteCode}\nאת הקוד כדאי לשמור, הוא עוזר גם אם שוכחים את הסיסמה.\n${S.user.firstName}`;
+      const text = `היי ${e.firstName},\nמעכשיו מדווחים על נסיעות באפליקציה: ${url}\nנכנסים עם המייל שלך בחותם (${e.email}), ומקבלים למייל קוד בן 6 ספרות. אין צורך בסיסמה.\n${S.user.firstName}`;
       try { await navigator.clipboard.writeText(text); toast(`ההודעה ל${e.firstName} הועתקה`); }
       catch (x) { await ask({ title: `הודעה ל${e.firstName}`, html: `<div style="white-space:pre-wrap;user-select:all">${h(text)}</div>`, okText: 'סגירה' }); }
     });
